@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f1e7">
+  <meta name="description" content="Apila objetos de casa sin tirar la torre. Juego para dos jugadores.">
+  <title>¡No lo tires!</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main class="game">
+    <header>
+      <div class="brand"><div class="logo"><span></span><i></i><b></b></div><h1>¡No lo tires!</h1></div>
+      <button id="restart" class="icon-button" aria-label="Reiniciar ronda" title="Reiniciar ronda">↻</button>
+    </header>
+    <section class="players" aria-label="Marcador">
+      <div id="p1" class="player active blue"><span class="avatar">1</span><div><strong>Jugador 1</strong><small id="s1">0 victorias</small></div><span class="turn-dot"></span></div>
+      <div id="p2" class="player orange"><span class="avatar">2</span><div><strong>Jugador 2</strong><small id="s2">0 victorias</small></div><span class="turn-dot"></span></div>
+    </section>
+    <section class="board" id="board" aria-label="Campo de juego">
+      <canvas id="canvas" aria-label="Toca o arrastra de lado a lado para mover el objeto; pulsa Soltar para dejarlo caer" touch-action="none"></canvas>
+      <div class="board-head">
+        <div class="turn-label" id="turnLabel"><span id="turnIndicator"></span><strong id="status" aria-live="polite">Turno del jugador 1</strong></div>
+        <div class="count"><span class="stack-icon">▱</span><strong id="count">0</strong><span>objetos</span></div>
+      </div>
+      <div class="object-label" id="objectName">Cargando…</div>
+      <div class="result" id="result" hidden>
+        <section class="result-card" role="dialog" aria-modal="true" aria-labelledby="winner">
+          <div class="trophy" aria-hidden="true">🏆</div>
+          <div class="result-kicker">FIN DE LA RONDA</div>
+          <h2 id="winner">¡Gana el jugador 2!</h2>
+          <p id="resultText">La torre se cayó.</p>
+          <button id="again" class="primary">Otra ronda</button>
+        </section>
+      </div>
+    </section>
+    <section class="controls">
+      <div class="hint" id="hint">Arrastra para mover · gira y suelta</div>
+      <div class="buttons">
+        <button id="rotateL" class="rotate-button" aria-label="Girar a la izquierda"><span>↶</span><small>Girar</small></button>
+        <button id="drop" class="primary"><span class="drop-symbol">↓</span><span>¡Soltar!</span></button>
+        <button id="rotateR" class="rotate-button" aria-label="Girar a la derecha"><span>↷</span><small>Girar</small></button>
+      </div>
+      <p class="rule">Solo pierdes si un objeto cae al suelo.</p>
+    </section>
+  </main>
+  <script type="module" src="./game.mjs"></script>
+</body>
+</html>
