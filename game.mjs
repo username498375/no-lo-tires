@@ -1,7 +1,12 @@
 import {body,rectangle,trapezoid,bounds,step} from './physics.mjs';
+import {StackCamera} from './camera.mjs';
+import {readBest,updateBest} from './records.mjs';
 const $=id=>document.getElementById(id);
 const canvas=$('canvas'), ctx=canvas.getContext('2d');
 const W=420, TABLE_Y=460, TABLE_W=202, TABLE_H=22, FLOOR=580, DROP_HEIGHT=180;
+const camera=new StackCamera({worldWidth:W,tableY:TABLE_Y,floorY:FLOOR,dropHeight:DROP_HEIGHT,maxObjectHeight:115});
+const storage=(()=>{try{return window.localStorage;}catch{return null;}})();
+let mode='solo',best=readBest(storage),recordAtStart=best;
 const defs=[
   {kind:'book',name:'Libro',w:102,h:25,color:'#fd705e',mass:1.1},
   {kind:'box',name:'Caja de cereales',w:55,h:77,color:'#ffce45',mass:.65},
@@ -23,37 +28,57 @@ const table=()=>body({x:W/2,y:TABLE_Y+TABLE_H/2,w:TABLE_W,h:TABLE_H,fixed:true,k
 const make=(d,x,y,angle=0)=>Object.assign(body({x,y,w:d.w,h:d.h,mass:d.mass,angle,kind:d.kind,vertices:d.shape?d.shape(d.w,d.h):rectangle(d.w,d.h)}),{def:d});
 let bodies,ghost,bag=[],player=0,startPlayer=0,lastDrop=0,scores=[0,0],phase='aim',settled=0,elapsed=0,lossTime=0,lost=false,rounds=0,placed=0,acc=0,last=0;
 let cw=1,ch=1,dpr=1,view={scale:1,offsetX:0,offsetY:0};
-let direction=1,poseSample=[],sampleAt=0,impact=null,dropFrameTop=null,manualAim=false,drag=null;
+let direction=1,poseSample=[],sampleAt=0,impact=null,manualAim=false,drag=null;
 function nextDef(){if(!bag.length){bag=[...defs];for(let i=bag.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[bag[i],bag[j]]=[bag[j],bag[i]];}}return bag.pop();}
 function topOfPile(){return Math.min(TABLE_Y,...bodies.slice(1).map(b=>bounds(b).minY));}
 function makeGhost(){
-  dropFrameTop=null;manualAim=false;drag=null;const d=nextDef();direction=placed%2===0?1:-1;ghost=make(d,direction===1?52:W-52,0);
+  camera.aim();manualAim=false;drag=null;const d=nextDef();direction=placed%2===0?1:-1;ghost=make(d,direction===1?52:W-52,0);
   placeGhostY();$('objectName').textContent=d.name;
 }
 function placeGhostY(){if(!ghost)return;const by=bounds(ghost);ghost.y+=topOfPile()-DROP_HEIGHT-by.maxY;}
 function resetRound(next=false){
-  if(next){rounds++;startPlayer=1-startPlayer;}
-  if(!next&&rounds===0&&placed===0)startPlayer=0;
-  bodies=[table()];player=startPlayer;lastDrop=player;phase='aim';settled=elapsed=lossTime=placed=0;lost=false;impact=null;makeGhost();$('result').hidden=true;syncUI();
+  if(mode==='duo'&&next){rounds++;startPlayer=1-startPlayer;}
+  if(mode==='duo'&&!next&&rounds===0&&placed===0)startPlayer=0;
+  bodies=[table()];player=mode==='duo'?startPlayer:0;lastDrop=player;
+  phase='aim';settled=elapsed=lossTime=placed=0;lost=false;impact=null;recordAtStart=best;
+  camera.reset();view=camera.view;makeGhost();$('result').hidden=true;syncUI();
 }
+function setMode(next){
+  if(next===mode)return;
+  if(phase!=='over'&&(placed>0||phase!=='aim')&&!confirm('¿Cambiar de modalidad y empezar una nueva partida?'))return;
+  mode=next;
+  // Duel victories are retained in the session; individual scores are independent.
+  resetRound(false);
+}
+function canAim(){return phase==='aim'&&!camera.following;}
 function syncUI(){
+  const solo=mode==='solo';
+  $('mode1').setAttribute('aria-pressed',String(solo));
+  $('mode2').setAttribute('aria-pressed',String(!solo));
+  $('soloScore').hidden=!solo;$('duoScore').hidden=solo;
+  $('objectCount').hidden=solo;
+  $('soloPoints').textContent=placed;
+  $('soloBest').textContent=best;
   $('p1').classList.toggle('active',player===0&&phase!=='over');
   $('p2').classList.toggle('active',player===1&&phase!=='over');
   $('s1').textContent=scores[0]+(scores[0]===1?' victoria':' victorias');
   $('s2').textContent=scores[1]+(scores[1]===1?' victoria':' victorias');
-  document.documentElement.style.setProperty('--accent',player?'#ca713d':'#477db2');
-  $('status').textContent=phase==='aim'?'Turno del jugador '+(player+1):phase==='settling'?'Mantén el equilibrio…':phase==='fall'?'¡Se cae!':'Fin de la ronda';
+  document.documentElement.style.setProperty('--accent',solo?'#946fd3':player?'#ca713d':'#477db2');
+  const watching=camera.following&&phase!=='fall'&&phase!=='over';
+  $('status').textContent=watching?'Siguiendo la caída…':phase==='aim'?(solo?'Tu turno':'Turno del jugador '+(player+1)):phase==='settling'?'Mantén el equilibrio…':phase==='fall'?'¡Al suelo!':solo?'Fin de la partida':'Fin de la ronda';
   $('count').textContent=placed;
-  const can=phase==='aim';$('drop').disabled=$('rotateL').disabled=$('rotateR').disabled=!can;
+  const can=canAim();$('drop').disabled=$('rotateL').disabled=$('rotateR').disabled=!can;
   $('objectName').hidden=!can;
-  $('hint').textContent=can?'Arrastra para mover · gira y suelta':phase==='settling'?'Esperando a que la torre se estabilice…':phase==='fall'?'¡Cuidado!':'';
+  $('hint').textContent=can?'Arrastra para mover · gira y suelta':watching?'Siguiendo los objetos…':phase==='settling'?'Esperando a que la torre se estabilice…':phase==='fall'?'¡Cuidado!':'';
 }
 function drop(){
-  if(phase!=='aim'||!ghost)return;
-  placeGhostY();dropFrameTop=bounds(ghost).minY;const b=ghost;ghost=null;drag=null;bodies.push(b);lastDrop=player;phase='settling';elapsed=settled=0;poseSample=bodies.slice(1).map(o=>({x:o.x,y:o.y,angle:o.angle}));sampleAt=0;syncUI();
+  if(!canAim()||!ghost)return;
+  placeGhostY();camera.beginDrop(bounds(ghost).minY);view=camera.view;
+  const b=ghost;ghost=null;drag=null;bodies.push(b);lastDrop=player;phase='settling';elapsed=settled=0;
+  poseSample=bodies.slice(1).map(o=>({x:o.x,y:o.y,angle:o.angle}));sampleAt=0;syncUI();
 }
 function rotate(delta){
-  if(phase!=='aim'||!ghost)return;
+  if(!canAim()||!ghost)return;
   ghost.angle=(ghost.angle+delta+Math.PI*2)%(Math.PI*2);
   placeGhostY();clampGhostX();
 }
@@ -62,9 +87,23 @@ function lose(fallen){
   if(navigator.vibrate)navigator.vibrate([80,50,100]);
 }
 function finish(){
-  phase='over';const winner=1-lastDrop;scores[winner]++;
-  $('winner').textContent='¡Gana el jugador '+(winner+1)+'!';
-  $('resultText').textContent='Al jugador '+(lastDrop+1)+' se le cayó un objeto al suelo. '+placed+(placed===1?' objeto apilado.':' objetos apilados.');
+  phase='over';
+  const solo=mode==='solo';
+  if(solo){
+    const newRecord=placed>recordAtStart;
+    $('resultIcon').textContent=newRecord?'🏆':'⭐';
+    $('resultKicker').textContent='RETO INDIVIDUAL';
+    $('winner').textContent=newRecord?'¡Nuevo récord!':'¡Fin de la partida!';
+    $('resultText').textContent=placed+(placed===1?' punto':' puntos')+' · Récord personal: '+best;
+    $('again').textContent='Volver a jugar';
+  }else{
+    const winner=1-lastDrop;scores[winner]++;
+    $('resultIcon').textContent='🏆';
+    $('resultKicker').textContent='FIN DE LA RONDA';
+    $('winner').textContent='¡Gana el jugador '+(winner+1)+'!';
+    $('resultText').textContent='Al jugador '+(lastDrop+1)+' se le cayó un objeto al suelo. '+placed+(placed===1?' objeto apilado.':' objetos apilados.');
+    $('again').textContent='Otra ronda';
+  }
   $('result').hidden=false;syncUI();
 }
 function tick(dt){
@@ -75,7 +114,7 @@ function tick(dt){
   // Only an actual contact with the floor is a loss.
   const fallen=!lost?items.find(b=>bounds(b).maxY>=FLOOR-1&&b.y>TABLE_Y+TABLE_H):null;
   if(fallen)lose(fallen);
-  if(phase==='fall'){lossTime+=dt;if(lossTime>.85)finish();return;}
+  if(phase==='fall'){lossTime+=dt;if(lossTime>1.05&&(camera.endSettled||lossTime>2))finish();return;}
   if(phase==='settling'){
     elapsed+=dt;
     const stable=items.every(b=>Math.abs(b.vx)<13&&Math.abs(b.vy)<16&&Math.abs(b.omega)<.17);
@@ -85,10 +124,15 @@ function tick(dt){
       quiet=elapsed>1.1&&items.every((b,i)=>Math.hypot(b.x-poseSample[i].x,b.y-poseSample[i].y)<2.8&&Math.abs(b.angle-poseSample[i].angle)<.075&&Math.hypot(b.vx,b.vy)<38&&Math.abs(b.omega)<.65);
       poseSample=items.map(o=>({x:o.x,y:o.y,angle:o.angle}));sampleAt=elapsed;
     }
-    if(settled>.75||quiet){placed++;player=1-player;phase='aim';makeGhost();syncUI();}
+    if(settled>.75||quiet){
+      placed++;
+      if(mode==='solo')best=updateBest(storage,best,placed);
+      else player=1-player;
+      phase='aim';makeGhost();syncUI();
+    }
   }else if(phase==='aim'){
     placeGhostY();
-    if(manualAim||drag)return;
+    if(manualAim||drag||camera.following)return;
     const speed=Math.min(145,105+placed*2.7),g=bounds(ghost);
     const half=(g.maxX-g.minX)/2,lo=Math.max(42,half+8),hi=W-lo;
     ghost.x+=direction*speed*dt;
@@ -99,14 +143,15 @@ function tick(dt){
 function resize(){
   const br=canvas.getBoundingClientRect();cw=Math.max(1,br.width);ch=Math.max(1,br.height);
   dpr=Math.min(devicePixelRatio||1,2.5);canvas.width=Math.round(cw*dpr);canvas.height=Math.round(ch*dpr);
+  camera.resize(cw,ch);view=camera.view;
 }
 new ResizeObserver(resize).observe(canvas);resize();
 
-function updateView(){
-  const minY=Math.min(ghost?bounds(ghost).minY:Infinity,dropFrameTop??Infinity,topOfPile(),TABLE_Y-140);
-  const worldBottom=FLOOR+15, paddingTop=83, available=Math.max(40,ch-paddingTop-8);
-  const scale=Math.min(cw/W,available/(worldBottom-minY+8));
-  view={scale,offsetX:cw/2-W*scale/2,offsetY:ch-8-worldBottom*scale};
+function updateView(dt){
+  const wasFollowing=camera.following;
+  const items=bodies.slice(1).map(b=>{const box=bounds(b);return {id:b,top:box.minY,bottom:box.maxY,vx:b.vx,vy:b.vy,omega:b.omega};});
+  view=camera.update({phase,pileTop:topOfPile(),items,dt});
+  if(wasFollowing!==camera.following)syncUI();
 }
 function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
 function fillRound(x,y,w,h,r,fill,stroke=null,width=1.5){rr(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}}
@@ -185,14 +230,22 @@ function drawObject(b,aim=false){
 function renderRoom(){
   const sky=ctx.createLinearGradient(0,0,0,ch);sky.addColorStop(0,'#fef4d4');sky.addColorStop(.67,'#ffecdb');sky.addColorStop(1,'#f4d8cd');ctx.fillStyle=sky;ctx.fillRect(0,0,cw,ch);
   const horizon=view.offsetY+view.scale*FLOOR;
-  ctx.fillStyle='#efd3ac';ctx.fillRect(0,Math.min(ch,horizon),cw,ch);line(0,horizon,cw,horizon,'#d8b27b',2);
+  if(horizon<ch){ctx.fillStyle='#efd3ac';ctx.fillRect(0,Math.max(0,horizon),cw,ch);line(0,horizon,cw,horizon,'#d8b27b',2);}
   // A quiet domestic setting, painted behind the play area.
-  const windowSize=Math.min(cw*.25,ch*.20);ctx.save();ctx.globalAlpha=.78;
-  fillRound(cw*.72,Math.max(92,ch*.16),windowSize,windowSize*1.1,10,'#fffaf3','#d6ae9b',3);
-  const wx=cw*.72,wy=Math.max(92,ch*.16);fillRound(wx+6,wy+6,windowSize-12,windowSize*1.1-12,6,'#bce7fe');
-  ctx.fillStyle='#c9e6aa';ctx.beginPath();ctx.moveTo(wx+6,wy+windowSize*.82);ctx.lineTo(wx+windowSize*.5,wy+windowSize*.42);ctx.lineTo(wx+windowSize-6,wy+windowSize*.73);ctx.lineTo(wx+windowSize-6,wy+windowSize*1.1-6);ctx.lineTo(wx+6,wy+windowSize*1.1-6);ctx.fill();
-  line(wx+windowSize/2,wy+5,wx+windowSize/2,wy+windowSize*1.1-5,'#fffaf1',4);line(wx+5,wy+windowSize*.55,wx+windowSize-5,wy+windowSize*.55,'#fffaf1',4);
-  const px=cw*.085,py=Math.max(100,ch*.24),r=Math.min(18,cw*.04);circle(px,py,r,'#fff5d4','#d2a88f',2);line(px,py,px,py-r*.65,'#a98b8d',1.6);line(px,py,px+r*.45,py+r*.25,'#a98b8d',1.6);ctx.restore();
+  // The decoration is anchored to the room, not the camera.
+  const windowSize=100*view.scale,wx=view.offsetX+W*.72*view.scale,wy=view.offsetY+210*view.scale;
+  ctx.save();ctx.globalAlpha=.78;
+  if(wy<ch&&wy+windowSize*1.1>0&&windowSize>20){
+    const inset=6*view.scale;
+    fillRound(wx,wy,windowSize,windowSize*1.1,10*view.scale,'#fffaf3','#d6ae9b',3*view.scale);
+    fillRound(wx+inset,wy+inset,windowSize-2*inset,windowSize*1.1-2*inset,6*view.scale,'#bce7fe');
+    ctx.fillStyle='#c9e6aa';ctx.beginPath();ctx.moveTo(wx+inset,wy+windowSize*.82);ctx.lineTo(wx+windowSize*.5,wy+windowSize*.42);ctx.lineTo(wx+windowSize-inset,wy+windowSize*.73);ctx.lineTo(wx+windowSize-inset,wy+windowSize*1.1-inset);ctx.lineTo(wx+inset,wy+windowSize*1.1-inset);ctx.fill();
+    line(wx+windowSize/2,wy+inset,wx+windowSize/2,wy+windowSize*1.1-inset,'#fffaf1',4*view.scale);
+    line(wx+inset,wy+windowSize*.55,wx+windowSize-inset,wy+windowSize*.55,'#fffaf1',4*view.scale);
+  }
+  const px=view.offsetX+W*.085*view.scale,py=view.offsetY+246*view.scale,r=15*view.scale;
+  if(py+r>0&&py-r<ch){circle(px,py,r,'#fff5d4','#d2a88f',2*view.scale);line(px,py,px,py-r*.65,'#a98b8d',1.6*view.scale);line(px,py,px+r*.45,py+r*.25,'#a98b8d',1.6*view.scale);}
+  ctx.restore();
 }
 function renderTable(){
   const x=W/2-TABLE_W/2,y=TABLE_Y;
@@ -208,15 +261,17 @@ function renderTable(){
 }
 function renderImpact(){
   if(phase!=='fall'||!impact)return;
-  ctx.save();ctx.translate(impact.x,impact.y-27);const t=lossTime/.85;ctx.globalAlpha=Math.max(0,1-t*.7);
+  ctx.save();ctx.translate(impact.x,impact.y-27);const t=Math.min(1,lossTime/1.05);ctx.globalAlpha=Math.max(0,1-t*.7);
   for(let i=0;i<8;i++){const a=i*Math.PI/4+0.12,r=22+25*t;circle(Math.cos(a)*r,Math.sin(a)*r*.55,3.8*(1-t*.4),i%2?'#ffbd50':'#f18bb1');}
   txt('¡PUM!',0,-10-10*t,19,'#9b5b95',1000);ctx.restore();
 }
-function render(){
-  updateView();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,cw,ch);renderRoom();
+function render(dt){
+  updateView(dt);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,cw,ch);renderRoom();
   ctx.save();ctx.translate(view.offsetX,view.offsetY);ctx.scale(view.scale,view.scale);
-  renderTable();for(const b of bodies.slice(1))drawObject(b);renderImpact();
-  if(phase==='aim'&&ghost){
+  if(view.offsetY+TABLE_Y*view.scale<ch&&view.offsetY+FLOOR*view.scale>0)renderTable();
+  for(const b of bodies.slice(1)){const box=bounds(b);if(view.offsetY+box.maxY*view.scale>=-10&&view.offsetY+box.minY*view.scale<=ch+10)drawObject(b);}
+  renderImpact();
+  if(canAim()&&ghost){
     const gb=bounds(ghost);
     ctx.save();ctx.strokeStyle='#986fba6d';ctx.lineWidth=1.8;ctx.setLineDash([4,7]);ctx.beginPath();ctx.moveTo(ghost.x,gb.maxY+6);ctx.lineTo(ghost.x,Math.min(TABLE_Y,topOfPile()+6));ctx.stroke();ctx.restore();
     // Two small motion marks communicate the object's automatic movement.
@@ -227,21 +282,21 @@ function render(){
   }
   ctx.restore();
 }
-function loop(t){const frame=Math.min(.06,(t-(last||t))/1000);last=t;acc+=frame;let n=0;while(acc>=1/120&&n++<8){tick(1/120);acc-=1/120;}render();requestAnimationFrame(loop);}
+function loop(t){const frame=Math.min(.06,(t-(last||t))/1000);last=t;acc+=frame;let n=0;while(acc>=1/120&&n++<8){tick(1/120);acc-=1/120;}render(frame);requestAnimationFrame(loop);}
 function clampGhostX(){
   if(!ghost)return;
   const g=bounds(ghost),left=ghost.x-g.minX,right=g.maxX-ghost.x;
   ghost.x=Math.max(8+left,Math.min(W-8-right,ghost.x));
 }
 function aimAt(clientX){
-  if(phase!=='aim'||!ghost)return;
+  if(!canAim()||!ghost)return;
   const r=canvas.getBoundingClientRect();
   manualAim=true;
   ghost.x=(clientX-r.left-view.offsetX)/view.scale;
   clampGhostX();
 }
 canvas.addEventListener('pointerdown',e=>{
-  if(!e.isPrimary||phase!=='aim')return;
+  if(!e.isPrimary||!canAim())return;
   e.preventDefault();canvas.setPointerCapture(e.pointerId);
   drag={id:e.pointerId};aimAt(e.clientX);
 });
@@ -253,11 +308,12 @@ canvas.addEventListener('pointerup',e=>{
 });
 canvas.addEventListener('pointercancel',()=>{drag=null;});
 canvas.addEventListener('lostpointercapture',()=>{drag=null;});
+$('mode1').addEventListener('click',()=>setMode('solo'));$('mode2').addEventListener('click',()=>setMode('duo'));
 $('rotateL').addEventListener('click',()=>rotate(-Math.PI/6));$('rotateR').addEventListener('click',()=>rotate(Math.PI/6));
 $('drop').addEventListener('click',drop);$('again').addEventListener('click',()=>resetRound(true));
 $('restart').addEventListener('click',()=>{if(phase==='over')resetRound(true);else if(!placed&&phase==='aim'||confirm('¿Reiniciar esta ronda? El marcador se conserva.'))resetRound(false);});
 window.addEventListener('keydown',e=>{
-  if(phase!=='aim')return;
+  if(!canAim())return;
   if(e.key==='q'){e.preventDefault();rotate(-Math.PI/6);}
   if(e.key==='e'){e.preventDefault();rotate(Math.PI/6);}
   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();manualAim=true;ghost.x+=e.key==='ArrowLeft'?-10:10;clampGhostX();}
